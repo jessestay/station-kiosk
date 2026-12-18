@@ -1,0 +1,360 @@
+package app.stationkiosk;
+
+import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * StationKiosk: one fullscreen WebView, nothing else on screen.
+ *
+ * - Loads a configurable start URL (default: the station dashboard).
+ * - Keeps the screen on while powered.
+ * - Reloads automatically with capped exponential backoff when a load
+ *   fails, and immediately when connectivity returns.
+ * - Reports battery level + charging state to the dashboard server,
+ *   which relays it to the home-automation hub (no hub credential is
+ *   ever stored on the tablet).
+ * - Serves a tiny LAN HTTP control endpoint (reload / load URL / status)
+ *   on port 18080 for station automations.
+ */
+public class MainActivity extends Activity {
+
+    public static final String PREFS = "stationkiosk";
+    public static final String KEY_URL = "start_url";
+    public static final String KEY_STATION = "station";
+    public static final String KEY_REPORT_BASE = "report_base";
+    public static final String KEY_SKIN = "skin";
+    public static final String DEFAULT_URL = "http://dashboard-server.local:8099/?room=living";
+    public static final String DEFAULT_STATION = "living";
+    public static final String DEFAULT_REPORT_BASE = "http://dashboard-server.local:8099";
+    public static final String DEFAULT_SKIN = "google";
+    public static final int CONTROL_PORT = 18080;
+
+    private WebView web;
+    private Handler ui;
+    private PowerManager.WakeLock wakeLock;
+    private final AtomicBoolean pageOk = new AtomicBoolean(false);
+    private volatile long backoffMs = 5000;
+    private volatile boolean reloadPending = false;
+    private ControlServer controlServer;
+
+    private final Runnable reloadRunnable = new Runnable() {
+        @Override public void run() {
+            reloadPending = false;
+            if (web != null) {
+                web.reload();
+            }
+        }
+    };
+
+    private final BroadcastReceiver netReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context ctx, Intent intent) {
+            if (isOnline() && !pageOk.get()) {
+                backoffMs = 5000;
+                scheduleReload(500);
+            }
+        }
+    };
+
+    private final Runnable batteryLoop = new Runnable() {
+        @Override public void run() {
+            reportBattery();
+            ui.postDelayed(this, 60000);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        // Provisioning hook: `am start -e url <u> -e station <s> -e report_base <b>`
+        Intent launch = getIntent();
+        if (launch != null) {
+            SharedPreferences.Editor e = p.edit();
+            boolean changed = false;
+            if (launch.hasExtra("url")) { e.putString(KEY_URL, launch.getStringExtra("url")); changed = true; }
+            if (launch.hasExtra("station")) { e.putString(KEY_STATION, launch.getStringExtra("station")); changed = true; }
+            if (launch.hasExtra("report_base")) { e.putString(KEY_REPORT_BASE, launch.getStringExtra("report_base")); changed = true; }
+            if (launch.hasExtra("skin")) { e.putString(KEY_SKIN, launch.getStringExtra("skin")); changed = true; }
+            if (changed) e.apply();
+        }
+
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        enterImmersive();
+
+        ui = new Handler(Looper.getMainLooper());
+
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        web.setWebChromeClient(new WebChromeClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                pageOk.set(true);
+                backoffMs = 5000;
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request,
+                                                  WebResourceError error) {
+                if (request == null || request.isForMainFrame()) {
+                    pageFailed();
+                }
+            }
+            @SuppressWarnings("deprecation")
+            @Override public void onReceivedError(WebView view, int errorCode,
+                                                  String description, String failingUrl) {
+                if (Build.VERSION.SDK_INT < 23) {
+                    pageFailed();
+                }
+            }
+        });
+        setContentView(web);
+        web.loadUrl(effectiveUrl());
+
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (pm != null) {
+            wakeLock = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                    | PowerManager.ACQUIRE_CAUSES_WAKEUP, "StationKiosk:main");
+            wakeLock.setReferenceCounted(false);
+        }
+
+        IntentFilter f = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
+        registerReceiver(netReceiver, f);
+
+        controlServer = new ControlServer(this);
+        controlServer.start();
+
+        ui.post(batteryLoop);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        enterImmersive();
+        if (wakeLock != null && !wakeLock.isHeld()) {
+            wakeLock.acquire();
+        }
+        if (web != null) web.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (web != null) web.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        try { unregisterReceiver(netReceiver); } catch (Exception ignored) { }
+        if (controlServer != null) controlServer.stop();
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        if (web != null) web.destroy();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) enterImmersive();
+    }
+
+    @Override
+    public void onBackPressed() {
+        // Kiosk: back does nothing.
+    }
+
+    private void enterImmersive() {
+        View decor = getWindow().getDecorView();
+        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_FULLSCREEN;
+        if (Build.VERSION.SDK_INT >= 19) {
+            flags |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        }
+        decor.setSystemUiVisibility(flags);
+    }
+
+    public String startUrl() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_URL, DEFAULT_URL);
+    }
+
+    public String station() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_STATION, DEFAULT_STATION);
+    }
+
+    public String reportBase() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_REPORT_BASE, DEFAULT_REPORT_BASE);
+    }
+
+    public String skin() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_SKIN, DEFAULT_SKIN);
+    }
+
+    /**
+     * The URL actually loaded: the configured start URL with the skin
+     * setting applied as its skin parameter. Any skin parameter already
+     * in the start URL is replaced, so exactly one is present.
+     */
+    public String effectiveUrl() {
+        String u = startUrl();
+        u = u.replaceAll("([?&])skin=[^&]*&?", "$1");
+        u = u.replaceAll("[?&]$", "");
+        String sep = u.contains("?") ? "&" : "?";
+        return u + sep + "skin=" + skin();
+    }
+
+    /** Called from the control server (background thread). */
+    public void remoteReload() {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                if (web != null) {
+                    pageOk.set(false);
+                    web.reload();
+                }
+            }
+        });
+    }
+
+    /** Called from the control server (background thread). */
+    public void remoteLoad(final String url) {
+        if (url == null || url.length() == 0) return;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_URL, url).apply();
+        ui.post(new Runnable() {
+            @Override public void run() {
+                if (web != null) web.loadUrl(effectiveUrl());
+            }
+        });
+    }
+
+    public String statusJson() {
+        return "{\"station\":\"" + station() + "\",\"url\":\"" + effectiveUrl()
+                + "\",\"skin\":\"" + skin()
+                + "\",\"page_ok\":" + pageOk.get() + "}";
+    }
+
+    private void pageFailed() {
+        pageOk.set(false);
+        scheduleReload(backoffMs);
+        backoffMs = Math.min(backoffMs * 2, 60000);
+    }
+
+    private void scheduleReload(long delay) {
+        if (reloadPending) return;
+        reloadPending = true;
+        ui.postDelayed(reloadRunnable, delay);
+    }
+
+    private boolean isOnline() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            NetworkInfo ni = cm.getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void reportBattery() {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    Intent bi = registerReceiver(null,
+                            new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                    if (bi == null) return;
+                    int level = bi.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                    int scale = bi.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                    int status = bi.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                    int plugged = bi.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+                    if (level < 0) return;
+                    int pct = Math.round(level * 100f / scale);
+                    boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                            || status == BatteryManager.BATTERY_STATUS_FULL;
+                    boolean isPlugged = plugged != 0;
+                    String st = station();
+                    String base = reportBase();
+                    postState(base, "sensor." + st + "_station_battery",
+                            String.valueOf(pct),
+                            "{\"unit_of_measurement\":\"%\",\"device_class\":\"battery\","
+                                    + "\"friendly_name\":\"" + st + " station battery\"}");
+                    postState(base, "binary_sensor." + st + "_station_plugged_in",
+                            isPlugged ? "on" : "off",
+                            "{\"device_class\":\"plug\",\"friendly_name\":\"" + st
+                                    + " station plugged in\"}");
+                    postState(base, "sensor." + st + "_station_charging",
+                            charging ? "charging" : "not_charging",
+                            "{\"friendly_name\":\"" + st + " station charging\"}");
+                } catch (Exception ignored) {
+                    // Best effort; next loop tries again in a minute.
+                }
+            }
+        }, "battery-report").start();
+    }
+
+    private void postState(String base, String entity, String state, String attrsJson) throws Exception {
+        String body = "{\"state\":\"" + state + "\",\"attributes\":" + attrsJson + "}";
+        URL u = new URL(base + "/api/states/" + entity);
+        HttpURLConnection c = (HttpURLConnection) u.openConnection();
+        c.setRequestMethod("POST");
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(8000);
+        c.setDoOutput(true);
+        c.setRequestProperty("Content-Type", "application/json");
+        OutputStream os = c.getOutputStream();
+        os.write(body.getBytes("UTF-8"));
+        os.close();
+        int code = c.getResponseCode();
+        BufferedReader br = new BufferedReader(new InputStreamReader(
+                code >= 400 ? c.getErrorStream() : c.getInputStream()));
+        while (br.readLine() != null) { /* drain */ }
+        br.close();
+        c.disconnect();
+    }
+
+    void toast(final String msg) {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+}
