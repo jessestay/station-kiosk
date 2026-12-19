@@ -21,6 +21,7 @@ public class SettingsActivity extends Activity {
     private EditText urlField;
     private EditText stationField;
     private EditText baseField;
+    private EditText wakeNamesField;
     private Spinner skinSpinner;
 
     public static final String[] SKINS = {"google", "apple"};
@@ -48,6 +49,11 @@ public class SettingsActivity extends Activity {
         baseField = field(p.getString(MainActivity.KEY_REPORT_BASE, MainActivity.DEFAULT_REPORT_BASE));
         root.addView(baseField);
 
+        root.addView(label("Wake names for the voice interface (comma-separated list)"));
+        wakeNamesField = field(p.getString(MainActivity.KEY_WAKE_NAMES,
+                MainActivity.DEFAULT_WAKE_NAMES));
+        root.addView(wakeNamesField);
+
         root.addView(label("Skin (the dashboard design this station shows)"));
         skinSpinner = new Spinner(this);
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(
@@ -72,6 +78,8 @@ public class SettingsActivity extends Activity {
                 e.putString(MainActivity.KEY_URL, urlField.getText().toString().trim());
                 e.putString(MainActivity.KEY_STATION, stationField.getText().toString().trim());
                 e.putString(MainActivity.KEY_REPORT_BASE, baseField.getText().toString().trim());
+                e.putString(MainActivity.KEY_WAKE_NAMES,
+                        wakeNamesField.getText().toString().trim());
                 e.putString(MainActivity.KEY_SKIN,
                         String.valueOf(skinSpinner.getSelectedItem()));
                 e.apply();

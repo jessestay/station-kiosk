@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Nest Clone</title>
+<style>
+  /* ============================================================
+     BASE — structural only: positioning, sizing, mechanics.
+     No visual design lives here; every color, radius, shadow,
+     and type choice belongs to a skin below (US-HA-31).
+     ============================================================ */
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { width:100%; height:100%; overflow:hidden; }
+  body { user-select:none; -webkit-user-select:none; }
+  .view { position:absolute; top:0; left:0; right:0; bottom:0; display:none; }
+  .view.active { display:block; }
+
+  .photo-layer { position:absolute; top:0; left:0; right:0; bottom:0; background-size:cover; background-position:center; opacity:0; transition:opacity 2.5s ease; }
+  .photo-layer.on { opacity:1; }
+  .photo-layer.kenburns { animation:kb 24s ease-in-out infinite alternate; }
+  @keyframes kb { from { transform:scale(1.0); } to { transform:scale(1.07); } }
+  #ambient-scrim { position:absolute; top:0; left:0; right:0; bottom:0; }
+  #ambient-night { position:absolute; top:0; left:0; right:0; bottom:0; background:#000; opacity:0; transition:opacity 3s ease; pointer-events:none; }
+  body.night #ambient-night { opacity:0.45; }
+  #ambient-info { position:absolute; left:56px; bottom:52px; }
+  #ambient-room { position:absolute; right:56px; bottom:52px; }
+
+  .screen { overflow-y:auto; }
+  .topbar { display:flex; align-items:flex-end; justify-content:space-between; margin-bottom:20px; }
+  .tiles { display:flex; flex-wrap:wrap; }
+  .tile { width:31.5%; min-height:118px; margin:0 1.8% 16px 0; position:relative; }
+  .tile .ic { width:46px; height:46px; text-align:center; line-height:46px; margin-bottom:10px; }
+  .tile .nm { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tile .st { margin-top:3px; }
+  .tile.wide { width:48.2%; }
+  .tile.cam { padding:0; overflow:hidden; min-height:190px; }
+  .tile.cam img { width:100%; height:190px; object-fit:cover; display:block; }
+  .tile.cam .cap { position:absolute; left:0; right:0; bottom:0; }
+  .navbar { position:absolute; left:0; right:0; bottom:0; height:84px; display:flex; z-index:40; }
+  .navbar .nav { flex:1; text-align:center; padding-top:12px; }
+  .navbar .nav .nic { display:block; margin-bottom:3px; }
+  #conn-pill { position:absolute; top:18px; right:22px; z-index:60; display:none; }
+  /* Computer voice overlay (US-HA-33): structural only here; every
+     visual value lives in the two skin scopes below. */
+  #voiceOverlay { position:absolute; left:0; right:0; bottom:0; z-index:70; display:none; padding:34px 44px 44px 44px; }
+  #voiceOverlay.show { display:block; }
+  #voiceState { display:flex; align-items:center; }
+  #voiceDot { width:22px; height:22px; border-radius:50%; margin-right:18px; flex:none; }
+  #voiceOverlay.listening #voiceDot { animation:voicePulse 1.1s ease-in-out infinite; }
+  @keyframes voicePulse { 0% { transform:scale(1); opacity:0.65; } 50% { transform:scale(1.35); opacity:1; } 100% { transform:scale(1); opacity:0.65; } }
+  #voiceLabel { line-height:1.25; }
+  #voiceHeard { margin-top:16px; line-height:1.3; }
+  #voiceReply { margin-top:8px; line-height:1.35; }
+
+  .fullcam img { position:absolute; top:0; left:0; width:100%; height:100%; object-fit:contain; }
+  .fullcam .capbar { position:absolute; left:0; right:0; top:0; padding:22px 30px; z-index:5; }
+  .fullcam .back { position:absolute; left:24px; bottom:24px; z-index:5; }
+
+  .mcard { display:flex; align-items:center; margin-bottom:18px; }
+  .mcard img { width:118px; height:118px; object-fit:cover; display:block; }
+  .mcard .noart { width:118px; height:118px; text-align:center; line-height:118px; }
+  .mcard .minfo { flex:1; margin-left:24px; min-width:0; }
+  .mcard .mtitle { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mcard .martist { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mcard .mtrans { margin-top:14px; display:flex; align-items:center; }
+  .mbtn { width:62px; height:62px; text-align:center; line-height:62px; margin-right:14px; }
+  .mcard input[type=range] { flex:1; margin-left:10px; height:34px; }
+  .brief-row { display:flex; }
+  .brief-btn { flex:1; margin-right:16px; text-align:center; }
+  .brief-btn:last-child { margin-right:0; }
+  .brief-btn .sub { display:block; margin-top:5px; }
+  .climate-ctl { float:right; }
+  .climate-ctl span { display:inline-block; width:52px; height:52px; line-height:50px; text-align:center; margin-left:10px; }
+
+  /* ============================================================
+     SKIN: google — the dark hub design (default).
+     Every value below is the pre-skin design, unchanged.
+     ============================================================ */
+  body[data-skin="google"] { font-family: Roboto, "Segoe UI", Arial, sans-serif; color:#e8eaed; background:#000; }
+  body[data-skin="google"] #view-ambient { background:#000; }
+  body[data-skin="google"] #ambient-scrim { background:linear-gradient(to top, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0.05) 45%, rgba(0,0,0,0.25) 100%); }
+  body[data-skin="google"] #ambient-info { text-shadow:0 2px 18px rgba(0,0,0,0.8); }
+  body[data-skin="google"] #ambient-clock { font-size:172px; font-weight:200; letter-spacing:-2px; line-height:1; }
+  body[data-skin="google"] #ambient-date { font-size:37px; font-weight:300; margin-top:10px; }
+  body[data-skin="google"] #ambient-weather { font-size:31px; font-weight:300; margin-top:14px; color:#d3e3fd; }
+  body[data-skin="google"] #ambient-room { font-size:24px; font-weight:300; color:rgba(255,255,255,0.75); text-shadow:0 2px 12px rgba(0,0,0,0.8); }
+
+  body[data-skin="google"] .screen { background:#0b0b0d; padding:26px 34px 110px 34px; }
+  body[data-skin="google"] .topbar .room { font-size:34px; font-weight:400; }
+  body[data-skin="google"] .topbar .clock { font-size:30px; font-weight:300; color:#bdc1c6; }
+  body[data-skin="google"] .topbar .wx { font-size:24px; font-weight:300; color:#9aa0a6; margin-left:18px; }
+  body[data-skin="google"] .group-title { font-size:21px; font-weight:500; color:#9aa0a6; text-transform:uppercase; letter-spacing:1.6px; margin:26px 0 14px 4px; }
+  body[data-skin="google"] .tile { background:#202124; border-radius:26px; padding:20px 22px; }
+  body[data-skin="google"] .tile:active { background:#2d2e30; }
+  body[data-skin="google"] .tile .ic { border-radius:50%; background:#3c4043; font-size:24px; }
+  body[data-skin="google"] .tile.on { background:#394457; }
+  body[data-skin="google"] .tile.on .ic { background:#8ab4f8; color:#0b57d0; }
+  body[data-skin="google"] .tile .nm { font-size:23px; font-weight:400; }
+  body[data-skin="google"] .tile .st { font-size:19px; font-weight:300; color:#9aa0a6; }
+  body[data-skin="google"] .tile.on .st { color:#d3e3fd; }
+  body[data-skin="google"] .tile.cam { background:#17181a; }
+  body[data-skin="google"] .tile.cam .cap { padding:26px 18px 10px 18px; font-size:21px; background:linear-gradient(to top, rgba(0,0,0,0.75), rgba(0,0,0,0)); }
+  body[data-skin="google"] .navbar { background:rgba(23,24,26,0.96); }
+  body[data-skin="google"] .navbar .nav { color:#9aa0a6; font-size:19px; }
+  body[data-skin="google"] .navbar .nav .nic { font-size:27px; }
+  body[data-skin="google"] .navbar .nav.sel { color:#8ab4f8; }
+  body[data-skin="google"] #conn-pill { background:#7a1f1f; color:#fff; font-size:17px; padding:7px 16px; border-radius:16px; }
+  body[data-skin="google"] #voiceOverlay { background:linear-gradient(to top, rgba(0,0,0,0.88) 55%, rgba(0,0,0,0)); color:#e8eaed; font-family:Roboto, "Segoe UI", Arial, sans-serif; }
+  body[data-skin="google"] #voiceDot { background:#8ab4f8; }
+  body[data-skin="google"] #voiceLabel { font-size:30px; font-weight:300; }
+  body[data-skin="google"] #voiceHeard { font-size:24px; font-weight:300; color:#bdc1c6; }
+  body[data-skin="google"] #voiceReply { font-size:28px; font-weight:400; }
+
+  body[data-skin="google"] .fullcam { background:#000; }
+  body[data-skin="google"] .fullcam .capbar { font-size:28px; background:linear-gradient(to bottom, rgba(0,0,0,0.7), rgba(0,0,0,0)); }
+  body[data-skin="google"] .fullcam .back { background:rgba(32,33,36,0.9); color:#e8eaed; font-size:22px; padding:14px 28px; border-radius:24px; }
+  body[data-skin="google"] #doorbell-label { color:#f9ab78; }
+
+  body[data-skin="google"] .mcard { background:#202124; border-radius:26px; padding:22px 26px; }
+  body[data-skin="google"] .mcard img { border-radius:16px; background:#3c4043; }
+  body[data-skin="google"] .mcard .noart { border-radius:16px; background:#3c4043; font-size:44px; }
+  body[data-skin="google"] .mcard .mroom { font-size:19px; color:#9aa0a6; text-transform:uppercase; letter-spacing:1.2px; }
+  body[data-skin="google"] .mcard .mtitle { font-size:27px; margin-top:4px; }
+  body[data-skin="google"] .mcard .martist { font-size:21px; font-weight:300; color:#bdc1c6; }
+  body[data-skin="google"] .mbtn { border-radius:50%; background:#3c4043; color:#e8eaed; font-size:25px; }
+  body[data-skin="google"] .mbtn:active { background:#4d5156; }
+  body[data-skin="google"] .mbtn.main { background:#8ab4f8; color:#0b57d0; }
+  body[data-skin="google"] .brief-btn { background:#202124; border-radius:26px; padding:24px; font-size:24px; }
+  body[data-skin="google"] .brief-btn:active { background:#2d2e30; }
+  body[data-skin="google"] .brief-btn .sub { font-size:18px; font-weight:300; color:#9aa0a6; }
+  body[data-skin="google"] .climate-ctl { font-size:30px; }
+  body[data-skin="google"] .climate-ctl span { border-radius:50%; background:#3c4043; }
+
+  /* ============================================================
+     SKIN: apple — the light rounded design (US-HA-29).
+     A design-language homage written from scratch: light neutral
+     surfaces, white cards, soft shadows, large radii, system
+     sans type, warm amber for lights that are on. No vendor
+     assets, icons, fonts, or brand marks — original CSS only.
+     ============================================================ */
+  body[data-skin="apple"] { font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif; color:#1d1d1f; background:#f5f5f7; }
+  body[data-skin="apple"] #view-ambient { background:#000; }
+  body[data-skin="apple"] #ambient-scrim { background:linear-gradient(to top, rgba(0,0,0,0.30) 0%, rgba(0,0,0,0) 45%, rgba(0,0,0,0.10) 100%); }
+  body[data-skin="apple"] #ambient-info { text-shadow:0 1px 14px rgba(0,0,0,0.35); }
+  body[data-skin="apple"] #ambient-clock { font-size:176px; font-weight:200; letter-spacing:-3px; line-height:1; color:#ffffff; }
+  body[data-skin="apple"] #ambient-date { display:inline-block; font-size:30px; font-weight:400; margin-top:16px; color:#1d1d1f; background:rgba(255,255,255,0.85); padding:9px 20px; border-radius:19px; text-shadow:none; }
+  body[data-skin="apple"] #ambient-weather { display:inline-block; font-size:27px; font-weight:400; margin-top:12px; margin-left:10px; color:#1d1d1f; background:rgba(255,255,255,0.85); padding:9px 20px; border-radius:19px; text-shadow:none; }
+  body[data-skin="apple"] #ambient-room { font-size:22px; font-weight:400; color:#1d1d1f; background:rgba(255,255,255,0.7); padding:8px 18px; border-radius:16px; }
+
+  body[data-skin="apple"] .screen { background:#f5f5f7; padding:30px 36px 120px 36px; }
+  body[data-skin="apple"] .topbar .room { font-size:36px; font-weight:600; color:#1d1d1f; }
+  body[data-skin="apple"] .topbar .clock { font-size:30px; font-weight:400; color:#6e6e73; }
+  body[data-skin="apple"] .topbar .wx { font-size:24px; font-weight:400; color:#86868b; margin-left:18px; }
+  body[data-skin="apple"] .group-title { font-size:26px; font-weight:600; color:#1d1d1f; text-transform:none; letter-spacing:0; margin:30px 0 14px 2px; }
+  body[data-skin="apple"] .tile { background:#ffffff; border-radius:28px; padding:20px 22px; box-shadow:0 2px 14px rgba(0,0,0,0.06); }
+  body[data-skin="apple"] .tile:active { background:#f0f0f2; }
+  body[data-skin="apple"] .tile .ic { border-radius:50%; background:#f2f2f7; font-size:24px; }
+  body[data-skin="apple"] .tile.on { background:linear-gradient(135deg, #ffd60a 0%, #ff9f0a 100%); color:#1d1d1f; }
+  body[data-skin="apple"] .tile.on .ic { background:rgba(255,255,255,0.38); }
+  body[data-skin="apple"] .tile .nm { font-size:23px; font-weight:500; color:#1d1d1f; }
+  body[data-skin="apple"] .tile .st { font-size:19px; font-weight:400; color:#86868b; }
+  body[data-skin="apple"] .tile.on .st { color:rgba(0,0,0,0.55); }
+  body[data-skin="apple"] .tile.cam { background:#e8e8ed; }
+  body[data-skin="apple"] .tile.cam .cap { left:12px; right:auto; bottom:12px; padding:8px 15px; font-size:20px; font-weight:500; color:#1d1d1f; background:rgba(255,255,255,0.88); border-radius:15px; }
+  body[data-skin="apple"] .navbar { background:rgba(250,250,252,0.95); box-shadow:0 -1px 14px rgba(0,0,0,0.07); }
+  body[data-skin="apple"] .navbar .nav { color:#86868b; font-size:19px; }
+  body[data-skin="apple"] .navbar .nav .nic { font-size:27px; }
+  body[data-skin="apple"] .navbar .nav.sel { color:#ff9f0a; }
+  body[data-skin="apple"] #conn-pill { background:#ffffff; color:#d70015; font-size:17px; font-weight:500; padding:8px 16px; border-radius:16px; box-shadow:0 2px 12px rgba(0,0,0,0.18); }
+  body[data-skin="apple"] #voiceOverlay { background:linear-gradient(to top, rgba(255,255,255,0.94) 55%, rgba(255,255,255,0)); color:#1d1d1f; font-family:-apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif; }
+  body[data-skin="apple"] #voiceDot { background:#fc3c44; }
+  body[data-skin="apple"] #voiceLabel { font-size:30px; font-weight:600; }
+  body[data-skin="apple"] #voiceHeard { font-size:24px; font-weight:400; color:#6e6e73; }
+  body[data-skin="apple"] #voiceReply { font-size:28px; font-weight:500; }
+
+  body[data-skin="apple"] .fullcam { background:#000; }
+  body[data-skin="apple"] .fullcam .capbar { font-size:27px; font-weight:500; color:#1d1d1f; background:linear-gradient(to bottom, rgba(255,255,255,0.9), rgba(255,255,255,0)); }
+  body[data-skin="apple"] .fullcam .back { background:rgba(255,255,255,0.92); color:#1d1d1f; font-size:22px; font-weight:500; padding:14px 28px; border-radius:22px; box-shadow:0 2px 12px rgba(0,0,0,0.2); }
+  body[data-skin="apple"] #doorbell-label { color:#e8590c; }
+
+  body[data-skin="apple"] .mcard { background:#ffffff; border-radius:28px; padding:22px 26px; box-shadow:0 2px 14px rgba(0,0,0,0.06); }
+  body[data-skin="apple"] .mcard img { border-radius:20px; background:#f2f2f7; }
+  body[data-skin="apple"] .mcard .noart { border-radius:20px; background:#f2f2f7; color:#86868b; font-size:44px; }
+  body[data-skin="apple"] .mcard .mroom { font-size:19px; font-weight:500; color:#86868b; text-transform:uppercase; letter-spacing:1.2px; }
+  body[data-skin="apple"] .mcard .mtitle { font-size:27px; font-weight:600; color:#1d1d1f; margin-top:4px; }
+  body[data-skin="apple"] .mcard .martist { font-size:21px; font-weight:400; color:#6e6e73; }
+  body[data-skin="apple"] .mbtn { border-radius:50%; background:#f2f2f7; color:#1d1d1f; font-size:25px; }
+  body[data-skin="apple"] .mbtn:active { background:#e8e8ed; }
+  body[data-skin="apple"] .mbtn.main { background:#1d1d1f; color:#ffffff; }
+  body[data-skin="apple"] .brief-btn { background:#ffffff; border-radius:28px; padding:24px; font-size:24px; font-weight:500; color:#1d1d1f; box-shadow:0 2px 14px rgba(0,0,0,0.06); }
+  body[data-skin="apple"] .brief-btn:active { background:#f0f0f2; }
+  body[data-skin="apple"] .brief-btn .sub { font-size:18px; font-weight:400; color:#86868b; }
+  body[data-skin="apple"] .climate-ctl { font-size:30px; }
+  body[data-skin="apple"] .climate-ctl span { border-radius:50%; background:#f2f2f7; color:#1d1d1f; }
+</style>
+</head>
+<body>
+<div id="conn-pill">House unreachable — retrying</div>
+
+<!-- COMPUTER VOICE OVERLAY (US-HA-33) -->
+<div id="voiceOverlay">
+  <div id="voiceState"><div id="voiceDot"></div><div id="voiceLabel">Listening…</div></div>
+  <div id="voiceHeard"></div>
+  <div id="voiceReply"></div>
+</div>
+<audio id="voiceAudio" preload="auto"></audio>
+
+<!-- AMBIENT -->
+<div id="view-ambient" class="view active">
+  <div id="photo-a" class="photo-layer kenburns"></div>
+  <div id="photo-b" class="photo-layer kenburns"></div>
+  <div id="ambient-scrim"></div>
+  <div id="ambient-info">
+    <div id="ambient-clock">--:--</div>
+    <div id="ambient-date"></div>
+    <div id="ambient-weather"></div>
+  </div>
+  <div id="ambient-room"></div>
+  <div id="ambient-night"></div>
+</div>
+
+<!-- HOME -->
+<div id="view-home" class="view screen">
+  <div class="topbar">
+    <div><span class="room" id="home-room"></span><span class="wx" id="home-wx"></span></div>
+    <div class="clock" id="home-clock"></div>
+  </div>
+  <div id="home-groups"></div>
+  <div class="group-title">Briefings</div>
+  <div class="brief-row">
+    <div class="brief-btn" id="btn-morning">☀ Good morning<span class="sub">Weather, calendar, reminders, your day</span></div>
+    <div class="brief-btn" id="btn-bedtime">🌙 Bedtime<span class="sub">Tomorrow's weather and first event, then lights down</span></div>
+  </div>
+</div>
+
+<!-- CAMERAS -->
+<div id="view-cameras" class="view screen">
+  <div class="topbar"><div class="room">Cameras</div><div class="clock" id="cam-clock"></div></div>
+  <div class="tiles" id="cam-grid"></div>
+</div>
+
+<!-- CAMERA FULL -->
+<div id="view-camfull" class="view fullcam">
+  <img id="camfull-img" alt="">
+  <div class="capbar" id="camfull-name"></div>
+  <div class="back" id="camfull-back">‹ Back</div>
+</div>
+
+<!-- MEDIA -->
+<div id="view-media" class="view screen">
+  <div class="topbar"><div class="room">Media</div><div class="clock" id="media-clock"></div></div>
+  <div id="media-list"></div>
+</div>
+
+<!-- DOORBELL -->
+<div id="view-doorbell" class="view fullcam">
+  <img id="doorbell-img" alt="">
+  <div class="capbar"><span id="doorbell-label">🔔 Someone is at the front door</span></div>
+</div>
+
+<div class="navbar" id="navbar" style="display:none">
+  <div class="nav sel" data-nav="home"><span class="nic">⌂</span>Home</div>
+  <div class="nav" data-nav="cameras"><span class="nic">📷</span>Cameras</div>
+  <div class="nav" data-nav="media"><span class="nic">♪</span>Media</div>
+  <div class="nav" data-nav="ambient"><span class="nic">◐</span>Ambient</div>
+</div>
+
+<script>
+(function(){
+"use strict";
+function $(id){ return document.getElementById(id); }
+function qs(name){ var m = location.search.match(new RegExp('[?&]'+name+'=([^&]*)')); return m ? decodeURIComponent(m[1]) : ''; }
+
+var ROOM = qs('room') || 'living';
+/* Skin selection (US-HA-31): one design layer over unchanged data
+   and controls. 'google' is the default dark design, 'apple' the
+   light design; 'dark' and 'light' are generic aliases. Unknown
+   names fall back to google. Resolved once, here, and applied as
+   the body's data-skin attribute — no other code reads the skin. */
+var SKIN = (qs('skin') || 'google').toLowerCase();
+if (SKIN === 'light') SKIN = 'apple';
+if (SKIN === 'dark') SKIN = 'google';
+if (SKIN !== 'apple' && SKIN !== 'google') SKIN = 'google';
+document.body.setAttribute('data-skin', SKIN);
+var CFG = {
+  living:  { name:'Living Room',    first:['living','lounge','stairwell','front','garage','back patio','kitchen'] },
+  bedroom: { name:'Master Bedroom', first:['bedroom','master'] }
+};
+var roomCfg = CFG[ROOM] || CFG.living;
+var DOORBELL_CAM = 'camera.front_door_front_door';
+var CHIME_EVENT  = 'event.front_door_front_door_chime';
+var MORNING_SCRIPT = 'script.good_morning_ha';
+var BEDTIME_SCRIPT = 'script.bedtime_ha';
+
+var S = {};            // entity_id -> state object
+var curView = 'ambient';
+var idleTimer = null;
+var fullCam = null;    // entity_id shown in camfull
+var doorbellUntil = 0; // epoch ms
+var lastRingHandled = 0;
+
+/* ---------------- generic helpers ---------------- */
+function api(path, method, body, cb){
+  var x = new XMLHttpRequest();
+  x.open(method || 'GET', path, true);
+  x.timeout = 20000;
+  if (body) x.setRequestHeader('Content-Type','application/json');
+  x.onreadystatechange = function(){
+    if (x.readyState !== 4) return;
+    var data = null;
+    try { data = JSON.parse(x.responseText); } catch(e){}
+    cb(x.status, data, x);
+  };
+  x.onerror = function(){ cb(0, null, x); };
+  x.ontimeout = function(){ cb(0, null, x); };
+  x.send(body ? JSON.stringify(body) : null);
+}
+function callService(domain, service, data){
+  api('/api/services/' + domain + '/' + service, 'POST', data || {}, function(){ setTimeout(loadStates, 600); });
+}
+function nameOf(st){
+  var n = (st && st.attributes && st.attributes.friendly_name) || st.entity_id;
+  n = n.replace(/^[0-9]+(_[0-9]+)+ /, '');       // strip bridge IP prefixes like 192_168_12_211
+  n = n.replace(/ Frigate Camera Stack$/, '');
+  return n;
+}
+function roomScore(id){
+  var st = S[id]; var nm = (nameOf(st) + ' ' + id).toLowerCase();
+  for (var i = 0; i < roomCfg.first.length; i++){
+    if (nm.indexOf(roomCfg.first[i]) >= 0) return i;
+  }
+  return 99;
+}
+function byRoom(ids){
+  return ids.slice().sort(function(a,b){
+    var d = roomScore(a) - roomScore(b);
+    if (d) return d;
+    return nameOf(S[a]) < nameOf(S[b]) ? -1 : 1;
+  });
+}
+function domainList(dom){
+  var out = [];
+  for (var id in S) if (id.indexOf(dom + '.') === 0) out.push(id);
+  return out;
+}
+function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+
+/* ---------------- clock / night ---------------- */
+var DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+var MON = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+function tickClock(){
+  var d = new Date();
+  var h = d.getHours(), m = d.getMinutes();
+  var h12 = h % 12; if (h12 === 0) h12 = 12;
+  var mm = (m < 10 ? '0' : '') + m;
+  $('ambient-clock').textContent = h12 + ':' + mm;
+  $('ambient-date').textContent = DAYS[d.getDay()] + ', ' + MON[d.getMonth()] + ' ' + d.getDate();
+  var small = h12 + ':' + mm + ' ' + (h < 12 ? 'AM' : 'PM');
+  $('home-clock').textContent = small; $('cam-clock').textContent = small; $('media-clock').textContent = small;
+  var night = (h >= 21 || h < 6 || (h === 6 && d.getMinutes() < 30));
+  document.body.className = night ? 'night' : '';
+}
+setInterval(tickClock, 1000); tickClock();
+
+/* ---------------- photos ---------------- */
+var photos = [], photoIdx = 0, photoFlip = false;
+function loadPhotos(){
+  api('/photos/list.json', 'GET', null, function(st, data){
+    if (st === 200 && data && data.length){
+      photos = data;
+      showPhoto();
+      setInterval(showPhoto, 20000);
+    }
+  });
+}
+function showPhoto(){
+  if (!photos.length) return;
+  var name = photos[photoIdx % photos.length]; photoIdx++;
+  var layer = photoFlip ? $('photo-a') : $('photo-b');
+  var other = photoFlip ? $('photo-b') : $('photo-a');
+  photoFlip = !photoFlip;
+  layer.style.backgroundImage = 'url(/photos/' + encodeURIComponent(name) + ')';
+  layer.className = 'photo-layer kenburns on';
+  other.className = 'photo-layer kenburns';
+}
+
+/* ---------------- weather ---------------- */
+function weatherText(){
+  var w = S['weather.home'];
+  if (!w) return '';
+  var a = w.attributes || {};
+  var t = (a.temperature != null) ? Math.round(a.temperature) + '°' : '';
+  var cond = w.state ? w.state.replace(/-/g,' ') : '';
+  var hl = '';
+  if (a.forecast && a.forecast.length){
+    var f = a.forecast[0];
+    if (f.temperature != null && f.templow != null) hl = '  H:' + Math.round(f.temperature) + '° L:' + Math.round(f.templow) + '°';
+  }
+  return (cond ? cond.charAt(0).toUpperCase() + cond.slice(1) + '  ' : '') + t + hl;
+}
+function renderWeather(){
+  var t = weatherText();
+  $('ambient-weather').textContent = t;
+  $('home-wx').textContent = t;
+}
+
+/* ---------------- views ---------------- */
+function show(view){
+  curView = view;
+  var views = ['ambient','home','cameras','camfull','media','doorbell'];
+  for (var i = 0; i < views.length; i++){
+    $('view-' + views[i]).className = 'view' + (views[i] === view ? ' active' : '') +
+      (views[i] === 'camfull' || views[i] === 'doorbell' ? ' fullcam' : '') +
+      (views[i] === 'home' || views[i] === 'cameras' || views[i] === 'media' ? ' screen' : '');
+  }
+  $('navbar').style.display = (view === 'ambient' || view === 'doorbell' || view === 'camfull') ? 'none' : 'flex';
+  if (view === 'ambient') $('conn-pill').style.display = 'none';
+  var navs = document.querySelectorAll('.navbar .nav');
+  for (var j = 0; j < navs.length; j++){
+    navs[j].className = 'nav' + (navs[j].getAttribute('data-nav') === view ? ' sel' : '');
+  }
+  if (view === 'home') renderHome();
+  if (view === 'cameras') renderCameras();
+  if (view === 'media') renderMedia();
+}
+function poke(){
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(function(){ if (curView !== 'doorbell') show('ambient'); }, 90000);
+}
+document.addEventListener('pointerdown', function(){
+  if (curView === 'ambient'){ show('home'); }
+  poke();
+}, true);
+poke();
+
+var navs = document.querySelectorAll('.navbar .nav');
+for (var n = 0; n < navs.length; n++){
+  (function(el){
+    el.addEventListener('click', function(){ show(el.getAttribute('data-nav')); });
+  })(navs[n]);
+}
+
+/* ---------------- home ---------------- */
+function tileHTML(id, icon){
+  var st = S[id]; if (!st) return '';
+  var on = st.state === 'on';
+  var stateTxt = st.state;
+  if (id.indexOf('light.') === 0 || id.indexOf('switch.') === 0) stateTxt = on ? 'On' : 'Off';
+  if (id.indexOf('climate.') === 0){
+    var a = st.attributes || {};
+    stateTxt = (a.current_temperature != null ? a.current_temperature + '° now · ' : '') +
+               'Set ' + (a.temperature != null ? a.temperature + '°' : '') + ' · ' + st.state;
+  }
+  return '<div class="tile' + (on ? ' on' : '') + '" data-tile="' + id + '">' +
+    '<div class="ic">' + icon + '</div><div class="nm">' + esc(nameOf(st)) + '</div>' +
+    '<div class="st">' + esc(stateTxt) + '</div></div>';
+}
+function renderHome(){
+  $('home-room').textContent = roomCfg.name;
+  $('ambient-room').textContent = roomCfg.name;
+  renderWeather();
+  var html = '';
+  var lights = byRoom(domainList('light').concat(domainList('switch').filter(function(id){
+    return nameOf(S[id]).toLowerCase().indexOf('light') >= 0 || id.indexOf('light') >= 0;
+  })));
+  if (lights.length){
+    html += '<div class="group-title">Lights</div><div class="tiles">';
+    lights.forEach(function(id){ html += tileHTML(id, '💡'); });
+    html += '</div>';
+  }
+  var cams = byRoom(domainList('camera'));
+  if (cams.length){
+    html += '<div class="group-title">Cameras</div><div class="tiles">';
+    cams.forEach(function(id){
+      html += '<div class="tile cam" data-cam="' + id + '"><img src="/snap/' + id + '?t=' + Date.now() + '">' +
+              '<div class="cap">' + esc(nameOf(S[id])) + '</div></div>';
+    });
+    html += '</div>';
+  }
+  var climates = byRoom(domainList('climate'));
+  var temps = domainList('sensor').filter(function(id){
+    var a = S[id].attributes || {};
+    return a.device_class === 'temperature' || a.device_class === 'humidity';
+  });
+  if (climates.length || temps.length){
+    html += '<div class="group-title">Climate</div><div class="tiles">';
+    climates.forEach(function(id){
+      var st = S[id], a = st.attributes || {};
+      html += '<div class="tile"><div class="ic">🌡</div><div class="nm">' + esc(nameOf(st)) +
+        '<span class="climate-ctl"><span data-climate="' + id + '" data-delta="-1">−</span><span data-climate="' + id + '" data-delta="1">+</span></span></div>' +
+        '<div class="st">' + (a.current_temperature != null ? a.current_temperature + '° now · ' : '') +
+        'Set ' + (a.temperature != null ? a.temperature + '°' : '—') + ' · ' + esc(st.state) + '</div></div>';
+    });
+    temps.forEach(function(id){
+      var st = S[id], a = st.attributes || {};
+      html += '<div class="tile"><div class="ic">' + (a.device_class === 'humidity' ? '💧' : '🌡') + '</div>' +
+        '<div class="nm">' + esc(nameOf(st)) + '</div><div class="st">' + esc(st.state) + ' ' + esc(a.unit_of_measurement || '') + '</div></div>';
+    });
+    html += '</div>';
+  }
+  var players = byRoom(domainList('media_player'));
+  if (players.length){
+    var playing = players.filter(function(id){ return S[id].state === 'playing'; });
+    html += '<div class="group-title">Media</div><div class="tiles">' +
+      '<div class="tile wide" data-goto="media"><div class="ic">♪</div><div class="nm">' +
+      (playing.length ? esc(nameOf(S[playing[0]])) : 'Media') + '</div><div class="st">' +
+      (playing.length ? 'Playing: ' + esc(S[playing[0]].attributes.media_title || '') : players.length + ' players — tap to open') +
+      '</div></div></div>';
+  }
+  $('home-groups').innerHTML = html;
+  bindHomeTiles();
+}
+function bindHomeTiles(){
+  var tiles = document.querySelectorAll('[data-tile]');
+  for (var i = 0; i < tiles.length; i++){
+    (function(el){
+      el.addEventListener('click', function(){
+        var id = el.getAttribute('data-tile');
+        var dom = id.split('.')[0];
+        callService(dom, 'toggle', { entity_id: id });
+      });
+    })(tiles[i]);
+  }
+  var cams = document.querySelectorAll('[data-cam]');
+  for (var j = 0; j < cams.length; j++){
+    (function(el){
+      el.addEventListener('click', function(){ openCam(el.getAttribute('data-cam')); });
+    })(cams[j]);
+  }
+  var cls = document.querySelectorAll('[data-climate]');
+  for (var k = 0; k < cls.length; k++){
+    (function(el){
+      el.addEventListener('click', function(ev){
+        ev.stopPropagation();
+        var id = el.getAttribute('data-climate');
+        var st = S[id]; if (!st) return;
+        var cur = st.attributes.temperature;
+        if (cur == null) return;
+        callService('climate', 'set_temperature', { entity_id: id, temperature: cur + parseFloat(el.getAttribute('data-delta')) });
+      });
+    })(cls[k]);
+  }
+  var gt = document.querySelectorAll('[data-goto]');
+  for (var g = 0; g < gt.length; g++){
+    (function(el){ el.addEventListener('click', function(){ show(el.getAttribute('data-goto')); }); })(gt[g]);
+  }
+}
+
+/* ---------------- cameras ---------------- */
+function renderCameras(){
+  var cams = byRoom(domainList('camera'));
+  var html = '';
+  cams.forEach(function(id){
+    html += '<div class="tile cam" data-cam="' + id + '"><img src="/snap/' + id + '?t=' + Date.now() + '">' +
+            '<div class="cap">' + esc(nameOf(S[id])) + '</div></div>';
+  });
+  $('cam-grid').innerHTML = html || '<div style="font-size:22px;color:#9aa0a6">No cameras found</div>';
+  var els = document.querySelectorAll('#cam-grid [data-cam]');
+  for (var i = 0; i < els.length; i++){
+    (function(el){ el.addEventListener('click', function(){ openCam(el.getAttribute('data-cam')); }); })(els[i]);
+  }
+}
+function openCam(id){
+  fullCam = id;
+  $('camfull-name').textContent = nameOf(S[id]);
+  $('camfull-img').src = '/snap/' + id + '?t=' + Date.now();
+  show('camfull');
+}
+$('camfull-back').addEventListener('click', function(){ show('cameras'); });
+
+/* ---------------- media ---------------- */
+function renderMedia(){
+  var players = byRoom(domainList('media_player'));
+  if (!players.length){ $('media-list').innerHTML = '<div style="font-size:22px;color:#9aa0a6">No media players found</div>'; return; }
+  var html = '';
+  players.forEach(function(id){
+    var st = S[id], a = st.attributes || {};
+    var art = a.entity_picture ? '<img src="/pic?u=' + encodeURIComponent(a.entity_picture) + '">' : '<div class="noart">♪</div>';
+    var playing = st.state === 'playing';
+    html += '<div class="mcard">' + art + '<div class="minfo">' +
+      '<div class="mroom">' + esc(nameOf(st)) + ' · ' + esc(st.state) + '</div>' +
+      '<div class="mtitle">' + esc(a.media_title || 'Nothing playing') + '</div>' +
+      '<div class="martist">' + esc(a.media_artist || a.media_album_name || '') + '</div>' +
+      '<div class="mtrans">' +
+        '<div class="mbtn" data-mact="prev" data-mid="' + id + '">⏮</div>' +
+        '<div class="mbtn main" data-mact="' + (playing ? 'pause' : 'play') + '" data-mid="' + id + '">' + (playing ? '⏸' : '▶') + '</div>' +
+        '<div class="mbtn" data-mact="next" data-mid="' + id + '">⏭</div>' +
+        '<input type="range" min="0" max="100" value="' + Math.round((a.volume_level || 0) * 100) + '" data-vol="' + id + '">' +
+      '</div></div></div>';
+  });
+  $('media-list').innerHTML = html;
+  var btns = document.querySelectorAll('[data-mact]');
+  for (var i = 0; i < btns.length; i++){
+    (function(el){
+      el.addEventListener('click', function(){
+        var act = el.getAttribute('data-mact'), id = el.getAttribute('data-mid');
+        var svc = { play:'media_play', pause:'media_pause', next:'media_next_track', prev:'media_previous_track' }[act];
+        if (svc) callService('media_player', svc, { entity_id: id });
+      });
+    })(btns[i]);
+  }
+  var vols = document.querySelectorAll('[data-vol]');
+  for (var j = 0; j < vols.length; j++){
+    (function(el){
+      el.addEventListener('change', function(){
+        callService('media_player', 'volume_set', { entity_id: el.getAttribute('data-vol'), volume_level: parseInt(el.value, 10) / 100 });
+      });
+    })(vols[j]);
+  }
+}
+
+/* ---------------- briefings ---------------- */
+$('btn-morning').addEventListener('click', function(){ if (S[MORNING_SCRIPT]) callService('script', 'turn_on', { entity_id: MORNING_SCRIPT }); });
+$('btn-bedtime').addEventListener('click', function(){ if (S[BEDTIME_SCRIPT]) callService('script', 'turn_on', { entity_id: BEDTIME_SCRIPT }); });
+
+/* ---------------- doorbell ---------------- */
+function checkDoorbell(){
+  api('/api/states/' + CHIME_EVENT, 'GET', null, function(st, data){
+    if (st !== 200 || !data) return;
+    var a = data.attributes || {};
+    if (a.event_type !== 'ring') return;
+    var ringTime = Date.parse(data.state);
+    if (isNaN(ringTime)) return;
+    if (ringTime > lastRingHandled && (Date.now() - ringTime) < 45000){
+      lastRingHandled = ringTime;
+      doorbellUntil = ringTime + 45000;
+      $('doorbell-img').src = '/snap/' + DOORBELL_CAM + '?t=' + Date.now();
+      show('doorbell');
+    }
+  });
+}
+setInterval(checkDoorbell, 2000);
+$('view-doorbell').addEventListener('pointerdown', function(){ doorbellUntil = 0; show('home'); });
+
+/* ---------------- refresh loops ---------------- */
+function loadStates(){
+  api('/api/states', 'GET', null, function(st, data){
+    if (st === 200 && data){
+      if (curView !== 'ambient') $('conn-pill').style.display = 'none';
+      S = {};
+      for (var i = 0; i < data.length; i++) S[data[i].entity_id] = data[i];
+      if (curView === 'home') renderHome();
+      if (curView === 'media') renderMedia();
+      renderWeather();
+    } else {
+      if (curView !== 'ambient') $('conn-pill').style.display = 'block';
+    }
+  });
+}
+setInterval(loadStates, 5000);
+setInterval(function(){
+  if (curView === 'cameras') renderCameras();
+  if (curView === 'camfull' && fullCam) $('camfull-img').src = '/snap/' + fullCam + '?t=' + Date.now();
+  if (curView === 'doorbell'){
+    if (Date.now() > doorbellUntil){ show('home'); }
+    else { $('doorbell-img').src = '/snap/' + DOORBELL_CAM + '?t=' + Date.now(); }
+  }
+  if (curView === 'home'){
+    var imgs = document.querySelectorAll('#view-home .tile.cam img');
+    for (var i = 0; i < imgs.length; i++){
+      var parent = imgs[i].parentNode;
+      var id = parent.getAttribute('data-cam');
+      if (id) imgs[i].src = '/snap/' + id + '?t=' + Date.now();
+    }
+  }
+}, 4000);
+
+loadPhotos();
+loadStates();
+checkDoorbell();
+show('ambient');
+if (qs('testdoorbell') === '1'){
+  // Built-in self-test: behave as if a ring just happened, so the pop-up
+  // path (overlay, snapshot refresh, 45s auto-return) can be proven on
+  // the tablet without pressing the physical doorbell or faking HA state.
+  doorbellUntil = Date.now() + 45000;
+  lastRingHandled = Date.now();
+  $('doorbell-img').src = '/snap/' + DOORBELL_CAM + '?t=' + Date.now();
+  show('doorbell');
+}
+
+// --- Computer voice interface (US-HA-33) ---------------------------
+// Poll the relay's per-station voice state (same-origin, proxied by
+// the dashboard server under /voice/). Show the listening / reply /
+// failure states and play the spoken reply, then let the overlay
+// clear itself when the relay returns to idle.
+var voiceLastAudio = null;
+function pollVoice(){
+  api('/voice/state?station=' + encodeURIComponent(ROOM), 'GET', null, function(st, data){
+    var ov = $('voiceOverlay');
+    if (st !== 200 || !data){ ov.className = ''; return; }
+    if (data.mode === 'listening' || data.mode === 'thinking'){
+      ov.className = 'show listening';
+      $('voiceLabel').textContent = data.mode === 'listening'
+        ? ('Listening… (' + (data.wake_name || '') + ')') : 'Thinking…';
+      $('voiceHeard').textContent = '';
+      $('voiceReply').textContent = '';
+    } else if (data.mode === 'reply'){
+      ov.className = 'show';
+      $('voiceLabel').textContent = 'Computer';
+      $('voiceHeard').textContent = data.heard ? ('You said: ' + data.heard) : '';
+      $('voiceReply').textContent = data.reply || '';
+      if (data.audio_id != null && data.audio_id !== voiceLastAudio){
+        voiceLastAudio = data.audio_id;
+        var au = $('voiceAudio');
+        au.src = '/voice/tts?id=' + data.audio_id;
+        var p = au.play();
+        if (p && p.catch) p.catch(function(){});
+      }
+    } else if (data.mode === 'error'){
+      ov.className = 'show';
+      $('voiceLabel').textContent = 'Something went wrong';
+      $('voiceHeard').textContent = data.heard ? ('You said: ' + data.heard) : '';
+      $('voiceReply').textContent = data.error || '';
+      if (data.audio_id != null && data.audio_id !== voiceLastAudio){
+        voiceLastAudio = data.audio_id;
+        var au2 = $('voiceAudio');
+        au2.src = '/voice/tts?id=' + data.audio_id;
+        var p2 = au2.play();
+        if (p2 && p2.catch) p2.catch(function(){});
+      }
+    } else {
+      ov.className = '';
+    }
+  });
+}
+setInterval(pollVoice, 700);
+pollVoice();
+})();
+</script>
+</body>
+</html>

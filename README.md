@@ -38,7 +38,31 @@ framework Android APIs, so it runs on old hardware — Android 5.1
 - **Settings screen** (separate launcher icon) for the start URL,
   station name, server base URL, and skin. Configuration can also be
   pushed at launch:
-  `am start -e url <u> -e station <s> -e report_base <b> -e skin <name>`.
+  `am start -e url <u> -e station <s> -e report_base <b> -e skin <name> -e wake_names <list>`.
+
+## Computer — the Spokbot voice interface
+
+StationKiosk also carries **Computer**, the voice interface of the
+Spokbot crew (one of Spokbot's many interfaces): say one of the
+station's wake names and the station holds a spoken conversation —
+it listens, transcribes in-house, asks the assistant you configured,
+and speaks the reply, with the exchange shown on the dashboard page.
+
+- **Wake names are a setting**: a comma-separated list in the
+  settings screen (shipped default `Jarvis,Computer`); any of them
+  wakes the station, and changing them needs no rebuild.
+- **The assistant is a setting too**: the relay's config file names
+  the endpoint, wire format (OpenAI-compatible or Anthropic), model,
+  and persona. No credential ever lives on a tablet.
+- **Privacy shape**: the tablet streams microphone segments only to
+  your own relay on your LAN; wake detection and transcription run
+  there, audio with no wake name is discarded from a rolling
+  in-memory window, and only the transcribed words of an actual
+  request leave the relay — to the one endpoint you configured.
+
+The relay, its configuration, and the design notes live in
+[`relay/`](relay/README.md); the stories are US-HA-32…35 in
+[`stories/`](stories/).
 
 ## Build
 
@@ -68,3 +92,44 @@ restarts itself after a reboot.
 
 MIT — see [LICENSE](LICENSE). Contributions follow the story-driven
 standard in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## The dashboard page (`ui/`)
+
+The repo also carries a small, self-contained dashboard page (plain
+HTML/CSS/JS, no build step, no dependencies) designed to be shown by
+the kiosk app: an ambient clock face, a home view with grouped device
+tiles, snapshot cameras, a full-screen doorbell alert, and a media
+view, all driven by a local hub's REST state feed through a tiny
+same-origin proxy (`ui/` includes the page; the proxy is a small
+Python server that holds the hub token server-side).
+
+### Skins
+
+The page's design is a swappable layer over the same data and
+controls, chosen with the page URL's `skin` parameter:
+
+- `google` (the default) — a dark design: near-black surfaces, slate
+  tiles, uppercase group headings.
+- `apple` — a light rounded design: light neutral surfaces, white
+  cards with large radii and soft shadows, system sans type,
+  sentence-case headings, a warm amber accent for devices that are on.
+
+Generic aliases `dark` and `light` select the same two designs; an
+unknown name falls back to the default. Both designs are original CSS
+written for this project — no vendor assets, icons, fonts, or logos.
+Structurally, the page keeps one shared layout/behavior layer and
+scopes every visual rule under the active design, so a new skin is a
+new block of scoped CSS and nothing else changes.
+
+### Casting the page to hub displays (`ui/cast/`)
+
+Where the home hub can cast dashboards to wall displays through its
+own cast receiver, the page can ride that route: a dedicated hub
+dashboard whose panel views each embed the page (room and skin in the
+URL) in a full-screen webpage card. Casting one of those views shows
+the skinned page on the display through the receiver's normal,
+touch-capable surface. `ui/cast/` holds the dashboard payload and a
+small driver script (create the dashboard, save its config, cast a
+view, restore the previous one). Generic cast senders that push an
+arbitrary page at a display do not carry the receiver's touch
+handling, which is why this route goes through the hub.

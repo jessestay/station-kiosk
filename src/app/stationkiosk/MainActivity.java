@@ -8,6 +8,11 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -51,6 +56,8 @@ public class MainActivity extends Activity {
     public static final String KEY_STATION = "station";
     public static final String KEY_REPORT_BASE = "report_base";
     public static final String KEY_SKIN = "skin";
+    public static final String KEY_WAKE_NAMES = "wake_names";
+    public static final String DEFAULT_WAKE_NAMES = "Jarvis,Computer";
     public static final String DEFAULT_URL = "http://dashboard-server.local:8099/?room=living";
     public static final String DEFAULT_STATION = "living";
     public static final String DEFAULT_REPORT_BASE = "http://dashboard-server.local:8099";
@@ -104,6 +111,7 @@ public class MainActivity extends Activity {
             if (launch.hasExtra("station")) { e.putString(KEY_STATION, launch.getStringExtra("station")); changed = true; }
             if (launch.hasExtra("report_base")) { e.putString(KEY_REPORT_BASE, launch.getStringExtra("report_base")); changed = true; }
             if (launch.hasExtra("skin")) { e.putString(KEY_SKIN, launch.getStringExtra("skin")); changed = true; }
+            if (launch.hasExtra("wake_names")) { e.putString(KEY_WAKE_NAMES, launch.getStringExtra("wake_names")); changed = true; }
             if (changed) e.apply();
         }
 
@@ -157,6 +165,8 @@ public class MainActivity extends Activity {
         controlServer = new ControlServer(this);
         controlServer.start();
 
+        startVoice();
+
         ui.post(batteryLoop);
     }
 
@@ -178,6 +188,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        voiceRunning = false;
         try { unregisterReceiver(netReceiver); } catch (Exception ignored) { }
         if (controlServer != null) controlServer.stop();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
@@ -229,6 +240,126 @@ public class MainActivity extends Activity {
                 .getString(KEY_SKIN, DEFAULT_SKIN);
     }
 
+    /** The Computer voice interface's wake names, as configured: a
+     *  comma-separated list in one preference. Names are data - the
+     *  relay detects exactly this list (US-HA-32). */
+    public String wakeNames() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_WAKE_NAMES, DEFAULT_WAKE_NAMES);
+    }
+
+    // --- Computer voice interface (US-HA-33) -------------------------
+    // The microphone is captured natively (the old WebView cannot be
+    // trusted with mic access) and streamed in ~1-second PCM segments
+    // to the house relay, which does wake detection, transcription,
+    // the assistant call, and synthesis. No assistant credential or
+    // endpoint exists on the tablet - segments go only to reportBase,
+    // the same relay that already proxies the hub API.
+    private volatile String voiceState = "starting";
+    private volatile boolean voiceRunning = false;
+    private Thread voiceThread;
+
+    private void startVoice() {
+        if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED) {
+            voiceState = "unavailable";
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 41);
+            return;
+        }
+        startVoiceCapture();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 41) {
+            if (grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startVoiceCapture();
+            } else {
+                // Denied: the station face keeps working; voice simply
+                // reports itself unavailable (US-HA-33 criterion 7).
+                voiceState = "unavailable";
+            }
+        }
+    }
+
+    private void startVoiceCapture() {
+        if (voiceRunning) return;
+        voiceRunning = true;
+        voiceState = "listening";
+        voiceThread = new Thread(new Runnable() {
+            @Override public void run() {
+                int rate = 16000;
+                int minBuf = AudioRecord.getMinBufferSize(rate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT);
+                int segBytes = rate * 2; // 1 second of PCM16 mono
+                int bufSize = Math.max(minBuf, segBytes);
+                AudioRecord rec = null;
+                try {
+                    rec = new AudioRecord(MediaRecorder.AudioSource.MIC, rate,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                    if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
+                        voiceState = "unavailable";
+                        return;
+                    }
+                    rec.startRecording();
+                    byte[] buf = new byte[segBytes];
+                    while (voiceRunning) {
+                        int filled = 0;
+                        while (filled < segBytes) {
+                            int n = rec.read(buf, filled, segBytes - filled);
+                            if (n <= 0) break;
+                            filled += n;
+                        }
+                        if (filled > 0) {
+                            postSegment(buf, filled);
+                        }
+                    }
+                } catch (Exception e) {
+                    voiceState = "unavailable";
+                } finally {
+                    if (rec != null) {
+                        try { rec.stop(); } catch (Exception ignored) { }
+                        rec.release();
+                    }
+                }
+            }
+        }, "voice-capture");
+        voiceThread.start();
+    }
+
+    private void postSegment(byte[] buf, int len) {
+        HttpURLConnection c = null;
+        try {
+            String url = reportBase() + "/voice/audio?station="
+                    + java.net.URLEncoder.encode(station(), "UTF-8");
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(5000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/octet-stream");
+            c.setRequestProperty("X-Wake-Names", wakeNames());
+            OutputStream os = c.getOutputStream();
+            os.write(buf, 0, len);
+            os.close();
+            int code = c.getResponseCode();
+            BufferedReader br = new BufferedReader(new InputStreamReader(
+                    code >= 400 ? c.getErrorStream() : c.getInputStream()));
+            while (br.readLine() != null) { /* drain */ }
+            br.close();
+        } catch (Exception ignored) {
+            // Relay unreachable: drop the segment, keep capturing.
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     /**
      * The URL actually loaded: the configured start URL with the skin
      * setting applied as its skin parameter. Any skin parameter already
@@ -268,6 +399,8 @@ public class MainActivity extends Activity {
     public String statusJson() {
         return "{\"station\":\"" + station() + "\",\"url\":\"" + effectiveUrl()
                 + "\",\"skin\":\"" + skin()
+                + "\",\"wake_names\":\"" + wakeNames()
+                + "\",\"voice\":\"" + voiceState
                 + "\",\"page_ok\":" + pageOk.get() + "}";
     }
 

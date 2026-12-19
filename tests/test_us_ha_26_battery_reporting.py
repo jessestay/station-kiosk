@@ -43,9 +43,11 @@ def test_reporting_loop_is_one_minute():
 
 def test_no_hub_credential_on_tablet():
     # Criterion 3: the only stored settings are URL, station, base URL,
-    # and the skin choice (US-HA-28) — never a credential.
+    # the skin choice (US-HA-28), and the voice wake-name list
+    # (US-HA-32) — never a credential.
     keys = set(re.findall(r'KEY_\w+ = "(\w+)"', MAIN))
-    assert keys == {"start_url", "station", "report_base", "skin"}, keys
+    assert keys == {"start_url", "station", "report_base", "skin",
+                    "wake_names"}, keys
     assert "Bearer" not in MAIN
     assert "long_lived" not in MAIN.lower()
     assert "access_token" not in MAIN.lower()
