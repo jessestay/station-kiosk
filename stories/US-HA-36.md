@@ -39,4 +39,4 @@ Known limits, stated plainly: the guard lives in the app's process, so if the sy
 - GitHub: stories/US-HA-36.md in this repository (jessestay/station-kiosk)
 - Tests: tests/test_us_ha_36_foreground_defense.py
 - Vikunja: task 2952 (project 32)
-- Captain's Log: card 2953 (project 45, In Progress)
+- Captain's Log: card 2953 (project 45, Demos)
