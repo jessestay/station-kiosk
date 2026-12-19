@@ -48,6 +48,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   ever stored on the tablet).
  * - Serves a tiny LAN HTTP control endpoint (reload / load URL / status)
  *   on port 18080 for station automations.
+ * - Defends its own foreground (US-HA-36): eligible as the device's
+ *   home app, and a lightweight guard loop brings the face back when
+ *   another package covers it past a short grace period.
  */
 public class MainActivity extends Activity {
 
@@ -57,6 +60,10 @@ public class MainActivity extends Activity {
     public static final String KEY_REPORT_BASE = "report_base";
     public static final String KEY_SKIN = "skin";
     public static final String KEY_WAKE_NAMES = "wake_names";
+    public static final String KEY_REASSERT_COUNT = "reassert_count";
+    public static final String KEY_LAST_REASSERT_MS = "last_reassert_ms";
+    static final long GUARD_INTERVAL_MS = 10000;
+    static final long GUARD_GRACE_MS = 15000;
     public static final String DEFAULT_WAKE_NAMES = "Jarvis,Computer";
     public static final String DEFAULT_URL = "http://dashboard-server.local:8099/?room=living";
     public static final String DEFAULT_STATION = "living";
@@ -94,6 +101,13 @@ public class MainActivity extends Activity {
         @Override public void run() {
             reportBattery();
             ui.postDelayed(this, 60000);
+        }
+    };
+
+    private final Runnable guardLoop = new Runnable() {
+        @Override public void run() {
+            guardCheck();
+            ui.postDelayed(this, GUARD_INTERVAL_MS);
         }
     };
 
@@ -168,11 +182,14 @@ public class MainActivity extends Activity {
         startVoice();
 
         ui.post(batteryLoop);
+        ui.postDelayed(guardLoop, GUARD_INTERVAL_MS);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        ForegroundState.mainResumed = true;
+        ForegroundState.mainPausedAtMs = 0;
         enterImmersive();
         if (wakeLock != null && !wakeLock.isHeld()) {
             wakeLock.acquire();
@@ -182,6 +199,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        ForegroundState.mainResumed = false;
+        ForegroundState.mainPausedAtMs = System.currentTimeMillis();
         if (web != null) web.onPause();
         super.onPause();
     }
@@ -189,6 +208,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         voiceRunning = false;
+        if (ui != null) ui.removeCallbacks(guardLoop);
         try { unregisterReceiver(netReceiver); } catch (Exception ignored) { }
         if (controlServer != null) controlServer.stop();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
@@ -401,7 +421,52 @@ public class MainActivity extends Activity {
                 + "\",\"skin\":\"" + skin()
                 + "\",\"wake_names\":\"" + wakeNames()
                 + "\",\"voice\":\"" + voiceState
-                + "\",\"page_ok\":" + pageOk.get() + "}";
+                + "\",\"page_ok\":" + pageOk.get()
+                + ",\"reassert_count\":" + reassertCount()
+                + ",\"last_reassert_ms\":" + lastReassertMs() + "}";
+    }
+
+    // --- Foreground guard (US-HA-36) -------------------------------
+    // The face defends itself: if another package's activity covers
+    // MainActivity for longer than the grace period, the guard brings
+    // MainActivity back to the front. The only inputs are this app's
+    // own lifecycle state (ForegroundState) -- no usage-stats
+    // permission, no polling of other packages. The app's own
+    // settings screen is exempt: while it is the resumed activity the
+    // guard stands down, so the operator is never fought.
+
+    private void guardCheck() {
+        if (ForegroundState.mainResumed || ForegroundState.settingsResumed) return;
+        long pausedAt = ForegroundState.mainPausedAtMs;
+        if (pausedAt == 0) return;
+        if (System.currentTimeMillis() - pausedAt < GUARD_GRACE_MS) return;
+        reassertForeground();
+    }
+
+    private void reassertForeground() {
+        long now = System.currentTimeMillis();
+        // Restart the grace clock first: a cover that cannot be
+        // displaced is retried at most once per grace period, never
+        // in a spin.
+        ForegroundState.mainPausedAtMs = now;
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        int count = p.getInt(KEY_REASSERT_COUNT, 0) + 1;
+        p.edit().putInt(KEY_REASSERT_COUNT, count)
+                .putLong(KEY_LAST_REASSERT_MS, now).apply();
+        Intent i = new Intent(this, MainActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        startActivity(i);
+    }
+
+    public int reassertCount() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getInt(KEY_REASSERT_COUNT, 0);
+    }
+
+    public long lastReassertMs() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getLong(KEY_LAST_REASSERT_MS, 0);
     }
 
     private void pageFailed() {

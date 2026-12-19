@@ -93,6 +93,20 @@ public class SettingsActivity extends Activity {
         setContentView(scroll);
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // The foreground guard (US-HA-36) stands down while the app's
+        // own settings screen is the resumed activity.
+        ForegroundState.settingsResumed = true;
+    }
+
+    @Override
+    protected void onPause() {
+        ForegroundState.settingsResumed = false;
+        super.onPause();
+    }
+
     private TextView label(String text) {
         TextView t = new TextView(this);
         t.setText(text);

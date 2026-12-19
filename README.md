@@ -25,6 +25,17 @@ framework Android APIs, so it runs on old hardware — Android 5.1
   dashboard server's REST state endpoint, so automations can watch
   the station's battery. The app stores no credentials — only the
   server base URL; the server holds any tokens on its side.
+- **Foreground defense**: the app is eligible as the device's home
+  app (HOME category), and a lightweight guard checks every 10
+  seconds whether the station face is still the foreground activity.
+  If another app has covered it for more than 15 seconds, the app
+  brings its face back on its own (the app's own settings screen is
+  exempt). Each recovery is counted; the count and the time of the
+  most recent one ride in the /status JSON as `reassert_count` and
+  `last_reassert_ms`, and survive restarts. (On Fire OS the system
+  still pins Amazon's own launcher as the resolved home app — the
+  guard is what carries the defense there. See
+  docs/live-verification.md, US-HA-36.)
 - **LAN control endpoint** on port 18080 for automations:
   - `GET /reload` — reload the displayed page
   - `GET /load?url=<u>` — load a new page and keep it as the start URL
